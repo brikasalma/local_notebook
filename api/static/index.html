@@ -1,0 +1,62 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Notebook Local</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="claude:search" content="Notebook Local est une application de questions-réponses sur ses propres documents (PDF, TXT, MD) avec RAG et GraphRAG en local. On crée un compte, des carnets, on importe des documents, puis on discute, on génère un quiz, une carte mentale et un graphe.">
+<link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg"><meta name="theme-color" content="#14293F">
+<style>
+:root{--bg:#F5F6F8;--card:#fff;--ink:#1B2430;--navy:#14293F;--line:#E3E7ED;--mut:#6B7A90}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1722;--card:#18222f;--ink:#E6ECF4;--line:#2a3646;--mut:#9aa8bb}}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{background:var(--navy);color:#fff;padding:14px 16px}header b{font-size:18px}header small{display:block;color:#C9D6E8}
+main{max-width:900px;margin:0 auto;padding:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+input,select,button{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);max-width:100%}
+button{cursor:pointer}button.p{background:var(--navy);color:#fff;border-color:var(--navy)}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none}nav button.on{border-color:var(--navy);font-weight:600}
+.m{white-space:pre-wrap;margin:8px 0}.u{font-weight:600}.mut{color:var(--mut);font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:4px;text-align:left}
+.hide{display:none}.tree li{margin:4px 0}
+</style></head><body>
+<header><b>Notebook Local</b><small>RAG et GraphRAG, modèles exécutés sur votre serveur local</small></header>
+<main>
+<div id="auth" class="card"><div class="row"><input id="n" placeholder="Nom d'utilisateur"><input id="pw" type="password" placeholder="Mot de passe (8 caractères min.)">
+<button class="p" onclick="login('login')">Se connecter</button><button onclick="login('register')">Créer un compte</button></div><div id="err" class="mut"></div></div>
+<div id="app" class="hide">
+<div class="card row"><select id="nbs" onchange="pick(this.value)"></select><input id="nt" placeholder="Titre du carnet"><button onclick="mk()">Créer</button><button onclick="rm()">Supprimer</button><button onclick="out()">Déconnexion</button></div>
+<div class="card row"><input type="file" id="f" accept=".pdf,.txt,.md"><button class="p" onclick="up()">Indexer</button><span id="inf" class="mut"></span></div>
+<div class="card"><b>Documents actifs</b><div id="docs" class="mut"></div></div>
+<nav class="row"><button class="on" onclick="tab('chat',this)">Conversation</button><button onclick="tab('quiz',this)">Quiz</button><button onclick="tab('map',this)">Carte mentale</button><button onclick="tab('gr',this)">Graphe</button></nav>
+<section id="chat"><div id="msgs"></div><div class="row"><input id="q" style="flex:1" placeholder="Posez votre question..." onkeydown="if(event.key==='Enter')ask()"><button class="p" onclick="ask()">Envoyer</button></div></section>
+<section id="quiz" class="hide"><div class="row"><input id="qt" placeholder="Thème (optionnel)"><button class="p" onclick="mkquiz()">Générer</button></div><div id="qz"></div></section>
+<section id="map" class="hide"><button class="p" onclick="mkmap()">Générer la carte mentale</button><div id="mp"></div></section>
+<section id="gr" class="hide"><button class="p" onclick="gr()">Afficher le graphe</button><div id="gt"></div></section>
+</div></main>
+<script>
+let T=localStorage.t||"",NB=0,DOCS=[];const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(p,o={}){o.headers={...(o.headers||{}),Authorization:"Bearer "+T};const r=await fetch(p,o);if(r.status==401&&T){out();throw 0}if(!r.ok){let d=await r.json().catch(()=>({}));throw new Error(d.detail||r.status)}return r}
+const J=(m,b)=>({method:m,headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+async function login(k){try{const r=await fetch("/"+k,J("POST",{name:$("n").value,password:$("pw").value}));const d=await r.json();if(!r.ok)throw new Error(d.detail);T=d.token;localStorage.t=T;start()}catch(e){$("err").textContent=e.message}}
+function out(){localStorage.removeItem("t");T="";location.reload()}
+async function start(){if(!T)return;$("auth").classList.add("hide");$("app").classList.remove("hide");await list()}
+async function list(sel){let l=await (await api("/notebooks")).json();if(!l.length){await api("/notebooks",J("POST",{title:"Mon premier carnet"}));return list()}
+ $("nbs").innerHTML=l.map(x=>`<option value="${x.id}">${esc(x.title)}</option>`).join("");pick(sel||l[0].id);$("nbs").value=NB}
+async function pick(id){NB=+id;$("msgs").innerHTML="";$("qz").innerHTML=$("mp").innerHTML=$("gt").innerHTML="";
+ (await (await api(`/notebooks/${NB}/chat`)).json()).forEach(m=>add(m.role,m.content,m.sources));await docs()}
+async function mk(){const r=await api("/notebooks",J("POST",{title:$("nt").value}));$("nt").value="";list((await r.json()).id)}
+async function rm(){if(confirm("Supprimer ce carnet et ses documents ?")){await api("/notebooks/"+NB,{method:"DELETE"});list()}}
+async function docs(){const d=await (await api(`/notebooks/${NB}/documents`)).json();DOCS=Object.keys(d.documents);
+ $("docs").innerHTML=DOCS.length?DOCS.map(n=>`<label><input type=checkbox class=dc value="${esc(n)}" checked> ${esc(n)} (${d.documents[n]} segments)</label><br>`).join("")+d.relations+" relations":"Aucun document."}
+const act=()=>[...document.querySelectorAll(".dc:checked")].map(e=>e.value);
+async function up(){const f=$("f").files[0];if(!f)return;$("inf").textContent="Indexation...";const fd=new FormData();fd.append("file",f);
+ try{const d=await (await api(`/notebooks/${NB}/documents`,{method:"POST",body:fd})).json();$("inf").textContent=d.segments+" segments, graphe "+d.graph;docs()}catch(e){$("inf").textContent=e.message}}
+function add(r,t,s){const d=document.createElement("div");d.className="card";d.innerHTML=`<div class="${r=="user"?"u ":""}m">${esc(t)}</div>`+(s&&s.length?`<details><summary class=mut>Références</summary><div class="mut m">${esc(s.join("\n"))}</div></details>`:"");$("msgs").append(d);return d}
+async function ask(txt){const v=txt||$("q").value.trim();if(!v)return;$("q").value="";add("user",v);const b=add("assistant","...");const m=b.firstChild;
+ try{const r=await api(`/notebooks/${NB}/chat`,J("POST",{question:v,sources:act()}));const rd=r.body.getReader(),dc=new TextDecoder();let s="";
+  while(1){const{done,value}=await rd.read();if(done)break;s+=dc.decode(value,{stream:true});m.textContent=s.split("\0")[0]}
+  const [a,refs]=s.split("\0");b.remove();add("assistant",a,refs?JSON.parse(refs):[])}catch(e){m.textContent="Erreur : "+e.message}}
+function tab(n,b){["chat","quiz","map","gr"].forEach(i=>$(i).classList.toggle("hide",i!=n));document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x==b))}
+async function mkquiz(){$("qz").textContent="Génération...";try{const qs=await (await api(`/notebooks/${NB}/quiz`,J("POST",{n:4,topic:$("qt").value,sources:act()}))).json();
+ $("qz").innerHTML=qs.map((x,i)=>`<div class=card><b>${i+1}. ${esc(x.question)}</b>`+x.options.map(o=>`<div><label><input type=radio name=q${i} value="${esc(o)}"> ${esc(o)}</label></div>`).join("")+`<div class="mut" id=a${i}></div></div>`).join("")+`<button class=p id=cor>Corriger</button><div id=sc></div>`;
+ $("cor").onclick=()=>{let s=0;qs.forEach((x,i)=>{const c=document.querySelector(`input[name=q${i}]:checked`);const ok=c&&c.value===x.answer;s+=ok;$("a"+i).textContent=(ok?"Correct":"Faux")+" - réponse : "+x.answer});$("sc").textContent="Score : "+s+" / "+qs.length}}catch(e){$("qz").textContent=e.message}}
+function tree(m){return `<h3>${esc(m.title)}</h3><ul class=tree>`+m.branches.map(b=>`<li><button onclick="tab('chat',document.querySelector('nav button'));ask('Explique « ${esc(b.name).replace(/'/g,"’")} » dans le contexte de ${esc(m.title).replace(/'/g,"’")}.')">${esc(b.name)}</button><ul>${b.subtopics.map(s=>`<li>${esc(s)}</li>`).join("")}</ul></li>`).join("")+"</ul>"}
+async function mkmap(){$("mp").textContent="Génération...";try{$("mp").innerHTML=tree(await (await api(`/notebooks/${NB}/mindmap`,J("POST",act()))).json())}catch(e){$("mp").textContent=e.message}}
+async function gr(){const d=await (await api(`/notebooks/${NB}/graph`)).json();$("gt").innerHTML=`<p class=mut>${d.entities} entités, ${d.relations} relations</p><div style="overflow:auto"><table><tr><th>Sujet<th>Relation<th>Objet<th>Source</tr>`+d.edges.map(e=>`<tr><td>${esc(e.s)}<td>${esc(e.r)}<td>${esc(e.o)}<td>${esc(e.source)}`).join("")+"</table></div>"}
+if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js");start();
+</script></body></html>
